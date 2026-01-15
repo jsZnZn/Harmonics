@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>楽器別・倍音比率シミュレーター</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f0f0f0; padding: 20px; }
+        .mode-selector { margin-bottom: 20px; padding: 15px; background: #e0e0e0; border-radius: 10px; display: inline-block; }
+        .mode-btn { padding: 10px 20px; font-size: 1rem; cursor: pointer; border: 1px solid #333; background: white; margin: 0 5px; border-radius: 5px; }
+        .mode-btn.selected { background: #3498db; color: white; border-color: #2980b9; }
+
+        .controls { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        .key { padding: 15px; border: 2px solid #333; cursor: pointer; background: white; border-radius: 8px; min-width: 80px; }
+        .key.active { background: #ffcc00; }
+        .ratio-display { display: block; font-size: 0.8rem; color: #666; margin-top: 5px; font-weight: bold; }
+
+        button.play-btn { padding: 15px 40px; font-size: 1.2rem; cursor: pointer; background: #2ecc71; color: white; border: none; border-radius: 5px; box-shadow: 0 4px 0 #27ae60; }
+        button.play-btn:active { transform: translateY(2px); box-shadow: none; }
+        
+        canvas { background: black; width: 80%; height: 200px; margin-top: 20px; border-radius: 10px; }
+        .info-panel { margin-top: 20px; font-size: 0.9rem; color: #444; line-height: 1.6; }
+    </style>
+</head>
+<body>
+    <h1>楽器別・倍音比率シミュレーター</h1>
+    
+    <div class="mode-selector">
+        <strong>楽器（エンベロープと比率）：</strong>
+        <button id="mode-guitar" class="mode-btn selected" onclick="setMode('guitar')">ギター風</button>
+        <button id="mode-organ" class="mode-btn" onclick="setMode('organ')">オルガン風</button>
+    </div>
+
+    <div class="controls">
+        <div class="key" id="h1" onclick="toggleHarmonic(1)">基本音<br>(1倍)<span class="ratio-display" id="r1"></span></div>
+        <div class="key" id="h2" onclick="toggleHarmonic(2)">第2倍音<br>(2倍)<span class="ratio-display" id="r2"></span></div>
+        <div class="key" id="h3" onclick="toggleHarmonic(3)">第3倍音<br>(3倍)<span class="ratio-display" id="r3"></span></div>
+        <div class="key" id="h4" onclick="toggleHarmonic(4)">第4倍音<br>(4倍)<span class="ratio-display" id="r4"></span></div>
+        <div class="key" id="h5" onclick="toggleHarmonic(5)">第5倍音<br>(5倍)<span class="ratio-display" id="r5"></span></div>
+        <div class="key" id="h6" onclick="toggleHarmonic(6)">第6倍音<br>(6倍)<span class="ratio-display" id="r6"></span></div>
+    </div>
+
+    <button class="play-btn" onclick="play()">音を鳴らす</button>
+    
+    <div class="info-panel" id="description">
+        ギター風：高い倍音ほど音量が急激に小さくなります。
+    </div>
+    
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const activeHarmonics = new Set([1, 2, 3, 4, 5, 6]); 
+        let currentMode = 'guitar';
+
+        // 初期状態で全部ONに
+        activeHarmonics.forEach(n => document.getElementById('h'+n).classList.add('active'));
+
+        // 楽器ごとの比率計算ロジック
+        function getWeight(n, mode) {
+            if (mode === 'guitar') {
+                return 1 / (n * n); // ギターは高域が急激に減衰 (1, 1/4, 1/9...)
+            } else {
+                return 1 / Math.sqrt(n); // オルガンは高域も強く残る (1, 0.7, 0.57...)
+            }
+        }
+
+        function setMode(mode) {
+            currentMode = mode;
+            document.getElementById('mode-guitar').classList.toggle('selected', mode === 'guitar');
+            document.getElementById('mode-organ').classList.toggle('selected', mode === 'organ');
+            
+            const desc = mode === 'guitar' 
+                ? "ギター風：高い倍音が極めて小さい（減衰あり）" 
+                : "オルガン風：高い倍音も力強く響く（持続音）";
+            document.getElementById('description').innerText = desc;
+            
+            updateRatioDisplay();
+            draw();
+        }
+
+        function updateRatioDisplay() {
+            for (let n = 1; n <= 6; n++) {
+                const weight = getWeight(n, currentMode);
+                // 基本音を100%とした時の比率を表示
+                const percentage = Math.round(weight * 100);
+                document.getElementById('r'+n).innerText = percentage + "%";
+            }
+        }
+
+        function toggleHarmonic(n) {
+            if (activeHarmonics.has(n)) {
+                activeHarmonics.delete(n);
+                document.getElementById('h'+n).classList.remove('active');
+            } else {
+                activeHarmonics.add(n);
+                document.getElementById('h'+n).classList.add('active');
+            }
+            draw();
+        }
+
+        function play() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const now = audioCtx.currentTime;
+            const fundamental = 220; 
+
+            activeHarmonics.forEach(n => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.value = fundamental * n;
+
+                const initialVol = getWeight(n, currentMode);
+                gain.gain.setValueAtTime(0, now);
+                gain.gain.linearRampToValueAtTime(initialVol * 0.4, now + 0.02); // 全体の音量を少し下げる
+
+                if (currentMode === 'guitar') {
+                    // ギター風
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + (2 / n));
+                } else {
+                    // オルガン風
+                    gain.gain.setValueAtTime(initialVol * 0.4, now + 1.5);
+                    gain.gain.linearRampToValueAtTime(0, now + 1.7);
+                }
+
+                osc.connect(gain).connect(audioCtx.destination);
+                osc.start();
+                osc.stop(now + 2);
+            });
+            draw();
+        }
+
+        function draw() {
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = '#00ff00';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let x = 0; x < canvas.width; x++) {
+                let y = 0;
+                activeHarmonics.forEach(n => {
+                    y += getWeight(n, currentMode) * Math.sin(x * 0.05 * n);
+                });
+                ctx.lineTo(x, canvas.height/2 + y * 40);
+            }
+            ctx.stroke();
+        }
+
+        updateRatioDisplay();
+        draw();
+    </script>
+</body>
+</html>
